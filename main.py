@@ -48,6 +48,133 @@ logger = get_logger("daily-arxiv")
 # ── Pipeline ──────────────────────────────────────────────────
 
 
+def process_single_paper(arxiv_id_or_url: str) -> None:
+    """
+    Process a single paper by arxiv_id or URL.
+    Automatically classify, read, and archive to Obsidian.
+    """
+    start_time = time.time()
+    
+    logger.info("=" * 60)
+    logger.info("Daily Arxiv Paper Reader - Single Paper Mode")
+    logger.info("=" * 60)
+    
+    # Initialize components
+    obsidian = ObsidianManager()
+    obsidian.ensure_directories()
+    
+    db = PaperDB()
+    paper_filter = PaperFilter()
+    
+    skills = load_all_skills()
+    if not skills:
+        logger.error("No skills loaded. Please check the skills/ directory.")
+        return
+    
+    fetcher = ArxivFetcher()
+    
+    # Fetch single paper
+    logger.info(f"Fetching paper: {arxiv_id_or_url}")
+    paper = fetcher.fetch_single_paper(arxiv_id_or_url)
+    
+    if not paper:
+        logger.error("Failed to fetch paper. Exiting.")
+        return
+    
+    arxiv_id = paper["arxiv_id"]
+    title = paper["title"]
+    
+    # Check if already processed
+    if db.is_processed(arxiv_id):
+        logger.warning(f"Paper {arxiv_id} already processed. Status: {db.conn.execute('SELECT status FROM papers WHERE arxiv_id = ?', (arxiv_id,)).fetchone()['status']}")
+        logger.info("Use --force to reprocess (not implemented yet).")
+        return
+    
+    # Upsert to DB
+    is_new = db.upsert_paper(paper)
+    logger.info(f"  DB: {'New' if is_new else 'Existing'} paper")
+    
+    # Check Obsidian index
+    existing_titles = obsidian.get_existing_papers()
+    if title.strip().lower() in existing_titles:
+        logger.warning(f"Paper '{title[:50]}...' already in Obsidian index.")
+        logger.info("Skipping to avoid duplicate.")
+        db.update_status(arxiv_id, status="skipped")
+        return
+    
+    # Classify
+    logger.info("-" * 40)
+    logger.info("Classifying paper...")
+    classifier = ClassifierAgent(skills)
+    category = classifier.classify(title, paper.get("abstract", ""))
+    
+    paper["date_read"] = date.today().isoformat()
+    paper["skill_category"] = category
+    
+    # Read or summarize
+    logger.info("-" * 40)
+    logger.info(f"Processing as category: {category}")
+    
+    try:
+        if category != "general":
+            # Deep reading
+            reader_agents = {}
+            for skill_name, skill_config in skills.items():
+                if skill_name != "general":
+                    reader_agents[skill_name] = ReaderAgent(skill_name, skill_config)
+            
+            summary_agent = SummaryAgent(skills.get("general", {"reading_prompt": ""}))
+            
+            if category in reader_agents:
+                notes, was_filtered, filter_reason = _deep_read(
+                    fetcher, reader_agents[category], paper, summary_agent,
+                    paper_filter=paper_filter,
+                )
+                if was_filtered:
+                    db.update_status(
+                        arxiv_id, status="filtered",
+                        filter_reason=filter_reason,
+                        category=category,
+                    )
+                    logger.info(f"  ✗ Filtered: {filter_reason}")
+                    return
+            else:
+                logger.warning(f"No reader agent for category '{category}', falling back to summary.")
+                notes = SummaryAgent(skills.get("general", {"reading_prompt": ""})).summarize(paper)
+        else:
+            # Quick summary
+            notes = SummaryAgent(skills.get("general", {"reading_prompt": ""})).summarize(paper)
+        
+        # Save to Obsidian
+        saved_path = obsidian.save_note(
+            title=title,
+            arxiv_id=arxiv_id,
+            category=category,
+            content=notes,
+            date_str=paper["date_read"],
+        )
+        
+        # Update DB
+        db.update_status(
+            arxiv_id,
+            status="noted",
+            category=category,
+            note_path=str(saved_path),
+        )
+        
+        elapsed = time.time() - start_time
+        logger.info("=" * 60)
+        logger.info(f"Success! Note saved to: {saved_path.relative_to(obsidian.vault_path)}")
+        logger.info(f"Time elapsed: {elapsed:.1f}s")
+        logger.info("=" * 60)
+        
+    except Exception as e:
+        logger.error(f"Failed to process paper: {e}")
+        import traceback
+        traceback.print_exc()
+        db.update_status(arxiv_id, status="skipped")
+
+
 def run_pipeline(
     target_date: date | None = None,
     dry_run: bool = False,
@@ -285,6 +412,12 @@ def main():
         description="Daily Arxiv Paper Reader — fetch, classify, read, and archive papers."
     )
     parser.add_argument(
+        "--arxiv-id",
+        type=str,
+        default=None,
+        help="Process a single paper by arxiv_id or URL (e.g., 2401.12345 or https://arxiv.org/abs/2401.12345)",
+    )
+    parser.add_argument(
         "--date",
         type=str,
         default=None,
@@ -303,6 +436,12 @@ def main():
     )
     args = parser.parse_args()
 
+    # Single paper mode
+    if args.arxiv_id:
+        process_single_paper(args.arxiv_id)
+        return
+
+    # Batch mode
     target_date = date.fromisoformat(args.date) if args.date else None
 
     run_pipeline(

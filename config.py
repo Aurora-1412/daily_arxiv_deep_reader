@@ -6,6 +6,8 @@ Loads all settings from .env file at project root.
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+# Import institution list from institutions.py
+from institutions import FILTER_INSTITUTIONS
 
 # ── Project Root ──────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).parent.resolve()
@@ -43,11 +45,7 @@ FILTER_AUTHORS = [
     for a in os.getenv("FILTER_AUTHORS", "").split(",")
     if a.strip()
 ]
-FILTER_INSTITUTIONS = [
-    a.strip()
-    for a in os.getenv("FILTER_INSTITUTIONS", "").split(",")
-    if a.strip()
-]
+FILTER_INSTITUTIONS = FILTER_INSTITUTIONS
 QUALITY_FILTER_ENABLED = os.getenv("QUALITY_FILTER_ENABLED", "false").lower() in (
     "true", "1", "yes"
 )

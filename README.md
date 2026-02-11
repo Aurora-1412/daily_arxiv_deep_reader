@@ -76,16 +76,21 @@ cp .env.example .env   # 或直接编辑 .env
 ```bash
 conda activate llm3.10  # 或你的环境名
 
-# 正常运行（处理今天/昨天的论文）
+# 批量模式：处理今天/昨天的论文
 python main.py
 
-# 只列出论文不处理
+# 单篇论文模式：指定 arxiv_id 或 URL
+python main.py --arxiv-id 2401.12345
+python main.py --arxiv-id https://arxiv.org/abs/2401.12345
+python main.py --arxiv-id https://arxiv.org/pdf/2401.12345.pdf
+
+# 只列出论文不处理（批量模式）
 python main.py --dry-run
 
 # 限制处理数量（适合测试）
 python main.py --max-papers 5
 
-# 指定日期
+# 指定日期【TODO，没有很好的接口】
 python main.py --date 2026-02-07
 ```
 

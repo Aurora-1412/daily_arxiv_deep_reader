@@ -56,6 +56,9 @@ def test_fetch_one_paper():
         has_doc = "\\begin{document}" in latex_source or "\\section" in latex_source
         print(f"  ✅ 获取到 LaTeX 源码: {len(latex_source)} 字符")
         print(f"  包含 LaTeX 文档结构: {has_doc}")
+        with open("sample.tex", "w", encoding="utf-8") as f:
+            f.write(latex_source)
+        print("  已将 LaTeX 源码保存到 sample.tex")
     else:
         print("  ⚠️  未获取到 LaTeX 源码（部分论文没有提供源码，这是正常的）")
 

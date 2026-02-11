@@ -51,6 +51,47 @@ class ArxivFetcher:
 
     # ── Paper listing ─────────────────────────────────────────
 
+    def fetch_single_paper(self, arxiv_id_or_url: str) -> Optional[dict]:
+        """
+        Fetch a single paper by arxiv_id or URL.
+        
+        Parameters
+        ----------
+        arxiv_id_or_url : str
+            Can be:
+            - arxiv_id: "2401.12345"
+            - abs URL: "https://arxiv.org/abs/2401.12345"
+            - pdf URL: "https://arxiv.org/pdf/2401.12345.pdf"
+        
+        Returns
+        -------
+        dict or None
+            Paper metadata dict, or None if not found.
+        """
+        # Extract arxiv_id from URL if needed
+        arxiv_id = extract_arxiv_id(arxiv_id_or_url)
+        if not arxiv_id:
+            logger.error(f"Invalid arxiv_id or URL: {arxiv_id_or_url}")
+            return None
+        
+        logger.info(f"Fetching single paper: {arxiv_id}")
+        
+        try:
+            search = arxiv.Search(id_list=[arxiv_id])
+            results = list(self.client.results(search))
+            
+            if not results:
+                logger.error(f"Paper not found: {arxiv_id}")
+                return None
+            
+            paper = self._result_to_dict(results[0])
+            logger.info(f"  Found: {paper['title'][:60]}...")
+            return paper
+            
+        except Exception as e:
+            logger.error(f"Failed to fetch {arxiv_id}: {e}")
+            return None
+
     def fetch_papers(
         self,
         target_date: Optional[date] = None,
