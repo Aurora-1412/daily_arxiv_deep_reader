@@ -42,9 +42,9 @@ class ArxivFetcher:
 
     def __init__(self):
         self.client = arxiv.Client(
-            page_size=100,
-            delay_seconds=3.0,
-            num_retries=3,
+            page_size=10,
+            delay_seconds=15.0,  # 增加延迟以避免速率限制
+            num_retries=5,      # 增加重试次数
         )
         self.categories = config.ARXIV_CATEGORIES
         self.max_results = config.ARXIV_MAX_RESULTS
@@ -76,21 +76,44 @@ class ArxivFetcher:
         
         logger.info(f"Fetching single paper: {arxiv_id}")
         
-        try:
-            search = arxiv.Search(id_list=[arxiv_id])
-            results = list(self.client.results(search))
-            
-            if not results:
-                logger.error(f"Paper not found: {arxiv_id}")
-                return None
-            
-            paper = self._result_to_dict(results[0])
-            logger.info(f"  Found: {paper['title'][:60]}...")
-            return paper
-            
-        except Exception as e:
-            logger.error(f"Failed to fetch {arxiv_id}: {e}")
-            return None
+        # 实现指数退避重试策略以应对 HTTP 429 错误
+        max_retries = 5
+        base_delay = 5
+        
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    wait_time = base_delay * (2 ** attempt)  # 指数退避: 10s, 20s, 40s, 80s
+                    logger.warning(f"  Retry {attempt}/{max_retries} after {wait_time}s delay...")
+                    time.sleep(wait_time)
+                
+                search = arxiv.Search(id_list=[arxiv_id])
+                results = list(self.client.results(search))
+                
+                if not results:
+                    logger.error(f"Paper not found: {arxiv_id}")
+                    return None
+                
+                paper = self._result_to_dict(results[0])
+                logger.info(f"  Found: {paper['title'][:60]}...")
+                return paper
+                
+            except Exception as e:
+                error_msg = str(e)
+                # 检查是否是 HTTP 429 错误
+                if "429" in error_msg:
+                    logger.warning(f"  Rate limit hit (HTTP 429) for {arxiv_id}")
+                    if attempt < max_retries - 1:
+                        continue  # 继续重试
+                    else:
+                        logger.error(f"Failed to fetch {arxiv_id} after {max_retries} attempts: {e}")
+                        return None
+                else:
+                    # 其他错误直接返回
+                    logger.error(f"Failed to fetch {arxiv_id}: {e}")
+                    return None
+        
+        return None
 
     def fetch_papers(
         self,
